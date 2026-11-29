@@ -45,7 +45,10 @@ add_executable(smith
 
     src/code_execution/sandbox.cpp
     src/code_execution/execute_python_tool.cpp
+    src/code_execution/bash_tool.cpp
+    src/code_execution/upload_file_tool.cpp
 )
+
 
 target_include_directories(smith PRIVATE 
     src

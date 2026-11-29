@@ -1,5 +1,4 @@
 #include "sandbox.hpp"
-
 #include "types.hpp"
 
 #include <cerrno>
@@ -11,6 +10,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <cstdint>
+
 namespace {
 
 const char *python_bootstrap = R"(
@@ -19,6 +23,9 @@ import json
 import io
 import contextlib
 import traceback
+import subprocess
+import base64
+from pathlib import Path
 
 namespace = {"__name__": "__main__"}
 
@@ -26,24 +33,75 @@ for line in sys.stdin:
     try:
         request = json.loads(line)
 
-        stdout = io.StringIO()
-        stderr = io.StringIO()
+        stdout = ""
+        stderr = ""
         error = ""
+        exit_code = 0
 
-        try:
-            with contextlib.redirect_stdout(stdout), \
-                 contextlib.redirect_stderr(stderr):
-                exec(
-                    compile(request["code"], "<agent>", "exec"),
-                    namespace
+        if request["type"] == "python":
+            output = io.StringIO()
+            errors = io.StringIO()
+
+            try:
+                with contextlib.redirect_stdout(output), \
+                     contextlib.redirect_stderr(errors):
+                    exec(
+                        compile(request["input"], "<agent>", "exec"),
+                        namespace
+                    )
+            except BaseException:
+                error = traceback.format_exc()
+                exit_code = 1
+
+            stdout = output.getvalue()
+            stderr = errors.getvalue()
+
+        elif request["type"] == "command":
+            try:
+                result = subprocess.run(
+                    request["input"],
+                    shell=True,
+                    cwd="/tmp",
+                    capture_output=True,
+                    text=True
                 )
-        except BaseException:
-            error = traceback.format_exc()
+
+                stdout = result.stdout
+                stderr = result.stderr
+                exit_code = result.returncode
+
+            except BaseException:
+                error = traceback.format_exc()
+                exit_code = 1
+
+        elif request["type"] == "upload":
+            try:
+                workspace = Path("/tmp").resolve()
+                destination = Path(request["path"]).resolve()
+
+                if workspace not in destination.parents:
+                    raise ValueError("Upload path must be inside /tmp")
+
+                destination.parent.mkdir(parents=True, exist_ok=True)
+
+                content = base64.b64decode(request["content"])
+                destination.write_bytes(content)
+
+                stdout = f"Uploaded file to {destination}"
+
+            except BaseException:
+                error = traceback.format_exc()
+                exit_code = 1
+
+        else:
+            error = "Unknown sandbox request type"
+            exit_code = 1
 
         response = {
-            "stdout": stdout.getvalue(),
-            "stderr": stderr.getvalue(),
-            "error": error
+            "stdout": stdout,
+            "stderr": stderr,
+            "error": error,
+            "exit_code": exit_code
         }
 
         sys.__stdout__.write(json.dumps(response) + "\n")
@@ -53,12 +111,15 @@ for line in sys.stdin:
         response = {
             "stdout": "",
             "stderr": "",
-            "error": traceback.format_exc()
+            "error": traceback.format_exc(),
+            "exit_code": 1
         }
 
         sys.__stdout__.write(json.dumps(response) + "\n")
         sys.__stdout__.flush()
 )";
+
+
 
 bool write_all(int fd, const std::string &data) {
     size_t written = 0;
@@ -109,6 +170,34 @@ std::string read_line(int fd) {
     return line;
 }
 
+std::string base64_encode(const std::string& input) {
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "abcdefghijklmnopqrstuvwxyz"
+        "0123456789+/";
+
+    std::string output;
+    std::uint32_t buffer = 0;
+    int bits = 0;
+
+    for (unsigned char c : input) {
+        buffer = (buffer << 8) | c;
+        bits += 8;
+
+        while (bits >= 6) {
+            bits -= 6;
+            output.push_back(table[(buffer >> bits) & 0x3F]);
+        }
+    }
+
+    if (bits > 0)
+        output.push_back(table[(buffer << (6 - bits)) & 0x3F]);
+
+    while (output.size() % 4)
+        output.push_back('=');
+
+    return output;
+}
 }
 
 Sandbox::Sandbox() = default;
@@ -145,8 +234,6 @@ void Sandbox::start() {
     }
 
     if (pid == 0) {
-        // Child process
-
         setpgid(0, 0);
 
         close(input_pipe[1]);
@@ -170,6 +257,7 @@ void Sandbox::start() {
             "--tmpfs", "/tmp",
             "--unshare-all",
             "--die-with-parent",
+            "--chdir", "/tmp",
             "/usr/bin/python3",
             "-u",
             "-c",
@@ -180,8 +268,6 @@ void Sandbox::start() {
         _exit(127);
     }
 
-    // Parent process
-
     close(input_pipe[0]);
     close(output_pipe[1]);
 
@@ -190,7 +276,7 @@ void Sandbox::start() {
     process_id = static_cast<int>(pid);
 }
 
-SandboxResult Sandbox::execute(const std::string &code) {
+SandboxResult Sandbox::send_request(const Json& request) {
     SandboxResult result;
 
     if (process_id == -1) {
@@ -199,14 +285,10 @@ SandboxResult Sandbox::execute(const std::string &code) {
     }
 
     try {
-        Json request = {
-            {"code", code}
-        };
-
         std::string message = request.dump() + "\n";
 
         if (!write_all(input_fd, message)) {
-            result.error = "Failed to send code to sandbox";
+            result.error = "Failed to send request to sandbox";
             return result;
         }
 
@@ -215,14 +297,69 @@ SandboxResult Sandbox::execute(const std::string &code) {
         result.stdout_output = response.value("stdout", "");
         result.stderr_output = response.value("stderr", "");
         result.error = response.value("error", "");
-        result.success = result.error.empty();
-
+        result.exit_code = response.value("exit_code", 1);
+        result.success = result.error.empty() && result.exit_code == 0;
     }
-    catch (const std::exception &e) {
+    catch (const std::exception& e) {
         result.error = e.what();
     }
 
     return result;
+}
+
+SandboxResult Sandbox::execute(const std::string& code) {
+    return send_request({
+        {"type", "python"},
+        {"input", code}
+    });
+}
+
+SandboxResult Sandbox::run_command(const std::string& command) {
+    return send_request({
+        {"type", "command"},
+        {"input", command}
+    });
+}
+
+SandboxResult Sandbox::upload_file(
+    const std::string& local_path,
+    const std::string& sandbox_path
+) {
+    SandboxResult result;
+
+    try {
+        if (!std::filesystem::exists(local_path)) {
+            result.error = "Local file does not exist";
+            return result;
+        }
+
+        if (!std::filesystem::is_regular_file(local_path)) {
+            result.error = "Local path is not a regular file";
+            return result;
+        }
+
+        std::ifstream file(local_path, std::ios::binary);
+
+        if (!file) {
+            result.error = "Failed to open local file";
+            return result;
+        }
+
+        std::string content{
+            std::istreambuf_iterator<char>(file),
+            std::istreambuf_iterator<char>()
+        };
+
+        return send_request(Json{
+            {"type", "upload"},
+            {"path", sandbox_path},
+            {"content", base64_encode(content)}
+        });
+    }
+    catch (const std::exception& e) {
+        result.error = e.what();
+        return result;
+    }
 }
 
 void Sandbox::stop() {
@@ -235,7 +372,6 @@ void Sandbox::stop() {
     input_fd = -1;
     output_fd = -1;
 
-    // Terminate the sandbox process group.
     kill(-process_id, SIGKILL);
 
     int status;

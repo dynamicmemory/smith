@@ -1,9 +1,6 @@
 #include "types.hpp"
 #include "agent.hpp"
 #include "llm_client.hpp"
-#include "ollama.hpp"
-#include "rag.hpp"
-#include "approval_callback.hpp"
 #include "search_compressor_callback.hpp"
 
 #include "web_search_tool.hpp"
@@ -11,6 +8,8 @@
 #include "read_file_tool.hpp"
 #include "create_file_tool.hpp"
 #include "delete_file_tool.hpp"
+#include "bash_tool.hpp"
+#include "upload_file_tool.hpp"
 
 #include "json_memory_store.hpp"
 #include "memory_manager.hpp"
@@ -27,9 +26,6 @@
 const std::string model = "qwen3.5:9b";
 const std::string embed_model = "nomic-embed-text";
 
-void run_confirmation_loop();
-
-
 int main(void) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
@@ -42,7 +38,8 @@ int main(void) {
 
     CreateTasksTool tt;
     ReflectionTool rf;
-
+    BashTool bt;
+    UploadFileTool ft;
 
     ContextOptimizer optimizer(client);
     JsonMemoryStore memory_store("memories.json");
@@ -59,10 +56,10 @@ int main(void) {
         };
 
     Agent agent(client, 
-                {&ls, &rd, &cf, &df, &search, &tt, &rf}, 
-                "You are a helpful assistant. For complex questions requiring multiple "
-                "steps or research, create a task plan before performing any work. "
-                "Update the plan as tasks are completed. Do not create plans for simple questions.",
+                {&ls, &rd, &cf, &df, &search, &tt, &rf, &bt, &ft}, 
+                "You are a useful assistant/agent, you have the ability to use tools"
+                " conduct research, and plan out tasks. Use your facilities when you "
+                "feel it is needed instead of your base knowledge and reasoning",
                 100,
                 "agent",
                 std::nullopt,
@@ -72,8 +69,11 @@ int main(void) {
                 {memory_extraction_callback},
                 "bubblewrap"
             );
-
-    AgentResult result = agent.run("what is the 100th fibonacci number?");
+    AgentResult result = agent.run(
+            "Upload src/agent/agent.cpp into the sandbox. "
+            "Read its contents, then reproduce the complete contents "
+            "as a Python string and print it."
+            );
 
     if (result.output.has_value()) {
         if (const auto *output = std::get_if<Json>(&*result.output))
@@ -84,117 +84,4 @@ int main(void) {
 
     curl_global_cleanup();
     return 0;
-}
-
-
-void run_confirmation_loop() {
-    LlmClient client(model);
-    ListFilesTool ls;
-    ReadFileTool rd;
-    CreateFileTool cf;
-    DeleteFileTool df;
-    WebSearchTool search;
-
-    ContextOptimizer optimizer(client);
-
-    BeforeLlmCallback optimizer_callback = 
-        [&optimizer](ExecutionContext &context, LlmRequest &request) {
-            return optimizer(context, request);
-        };
-
-    Agent agent(client, 
-            {&ls, &rd, &cf, &df, &search}, 
-            "You are a helpful assistant",
-            100,
-            "agent",
-            std::nullopt,
-            {},
-            {search_compressor_callback},
-            {optimizer_callback}
-            );
-
-    AgentResult result = agent.run(
-            "Find and delete the file named RandomFile.txt",
-            "file_session"
-            );
-
-    while (result.status == AgentStatus::pending_confirmation) {
-        std::vector<ToolConfirmation> confirmations;
-        bool rejected = false;
-
-        for (const auto &pending : result.pending_tool_calls) {
-            std::cout << "\n" << pending.confirmation_message << '\n';
-            std::cout << "Approve? (y/n): ";
-
-            std::string answer;
-            std::getline(std::cin, answer);
-
-            bool approved = (answer == "y" || answer == "Y");
-
-            if (!approved)
-                rejected = true;
-
-            confirmations.push_back({
-                    pending.tool_call.tool_call_id,
-                    approved ? std::nullopt
-                    : std::optional<std::string>("Rejected by user."),
-                    approved,
-                    std::nullopt
-                    });
-        }
-
-        result = agent.run("", "file_session", nullptr, confirmations);
-
-        if (rejected) {
-            std::cout << "\nTool execution rejected by user.\n";
-            break;
-        }
-    }
-
-    if (result.output.has_value()) {
-        if (const auto *output = std::get_if<Json>(&*result.output))
-            std::cout << output->dump(4) << '\n';
-        else
-            std::cout << std::get<std::string>(*result.output) << '\n';
-    }
-}
-
-void planning_reflection_testing(Agent agent) {
-    AgentResult result = agent.run(
-
-            "I have $100 to spend on a small home server. Compare three possible upgrades for "
-            "my existing Lenovo ThinkCentre M710q: increasing RAM, upgrading storage, or improving "
-            "network connectivity. Explain the benefits and limitations of each, then recommend "
-            "which upgrade would provide the greatest practical benefit."
-
-            );
-
-    for (const auto &event : result.context.events()) {
-        std::cout << "\n=== EVENT: " << event.author << " ===\n";
-
-        for (const auto &item : event.content) {
-            std::visit([](const auto &value) {
-                    using T = std::decay_t<decltype(value)>;
-
-                    if constexpr (std::is_same_v<T, Message>) {
-                    std::cout << "[" << value.role << "] "
-                    << value.content << '\n';
-                    }
-                    else if constexpr (std::is_same_v<T, ToolCall>) {
-                    std::cout << "[TOOL CALL] " << value.name << '\n'
-                    << value.arguments.dump(4) << '\n';
-                    }
-                    else if constexpr (std::is_same_v<T, ToolResult>) {
-                    std::cout << "[TOOL RESULT] " << value.name << '\n'
-                    << "Status: "
-                    << (value.status == ToolStatus::success ? "success" : "error")
-                    << '\n';
-
-                    for (const auto &content : value.content)
-                    std::cout << content.dump(4) << '\n';
-                    }
-                    }, item);
-        }
-
-    }
 }
