@@ -321,10 +321,9 @@ SandboxResult Sandbox::run_command(const std::string& command) {
     });
 }
 
-SandboxResult Sandbox::upload_file(
-    const std::string& local_path,
-    const std::string& sandbox_path
-) {
+SandboxResult Sandbox::upload_file(const std::string& local_path, 
+                                   const std::string& sandbox_path) {
+
     SandboxResult result;
 
     try {

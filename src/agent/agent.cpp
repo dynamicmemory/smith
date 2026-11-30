@@ -2,22 +2,25 @@
 #include "final_answer_tool.hpp"
 #include "execute_python_tool.hpp"
 #include "sandbox.hpp"
+#include "optimizer_callback.hpp"
+#include "skill_loader.hpp"
+
 #include <stdexcept>
 #include <utility>
-
+#include <filesystem>
 #include <iostream>
-#include "optimizer_callback.hpp"
 
 Agent::Agent(
-        LlmClient &model, std::vector<BaseTool*> tools, std::string instructions, 
-        int max_steps, std::string name, std::optional<Json> output_type,
-        std::vector<BeforeToolCallback> before_tool_callbacks,
-        std::vector<AfterToolCallback> after_tool_callbacks,
-        std::vector<BeforeLlmCallback> before_llm_callbacks,
-        std::vector<AfterRunCallback> after_run_callbacks,
-        std::optional<std::string> code_execution,
-        BaseSessionManager *session_manager
-        ) :
+    LlmClient &model, std::vector<BaseTool*> tools, std::string instructions, 
+    int max_steps, std::string name, std::optional<Json> output_type,
+    std::vector<BeforeToolCallback> before_tool_callbacks,
+    std::vector<AfterToolCallback> after_tool_callbacks,
+    std::vector<BeforeLlmCallback> before_llm_callbacks,
+    std::vector<AfterRunCallback> after_run_callbacks,
+    std::optional<std::string> code_execution,
+    std::optional<std::filesystem::path> skills_path,
+    BaseSessionManager *session_manager
+    ) :
     model(model), tools(std::move(tools)), instructions(std::move(instructions)), 
     max_steps(max_steps), name(std::move(name)), 
     output_type(std::move(output_type)), 
@@ -26,14 +29,15 @@ Agent::Agent(
     before_llm_callbacks(std::move(before_llm_callbacks)),
     after_run_callbacks(std::move(after_run_callbacks)),
     code_execution(std::move(code_execution)),
-    default_session_manager( 
-            session_manager ? nullptr : std::make_unique<InMemorySessionManager>()
-            ),
-    session_manager(
-            session_manager ? session_manager : default_session_manager.get()
-            )
+    skills_path(std::move(skills_path)),
+    default_session_manager(session_manager ? nullptr : std::make_unique<InMemorySessionManager>()),
+    session_manager(session_manager ? session_manager : default_session_manager.get()) { 
 
-{ setup_tools(); }
+        if (this->skills_path.has_value())
+            skills = discover_skills(*this->skills_path);
+
+        setup_tools(); 
+    }
 
 void Agent::setup_tools() {
     if (output_type.has_value()) {
@@ -93,6 +97,22 @@ AgentResult Agent::run(
         if (code_execution == "bubblewrap" && !context->code_env) {
             context->code_env = std::make_shared<Sandbox>();
             context->code_env->start();
+
+            if (skills_path.has_value()) 
+                for (const auto &entry : std::filesystem::recursive_directory_iterator(*skills_path)) {
+                    if (!entry.is_regular_file())
+                        continue;
+
+                    auto relative_path = entry.path().lexically_relative(*skills_path);
+                    std::string sandbox_path = "/tmp/skills/" + relative_path.generic_string();
+
+                    SandboxResult result = context->code_env->upload_file(
+                            entry.path().string(), sandbox_path);
+
+                    if (!result.success)
+                        throw std::runtime_error("Failed to upload skill file: " +
+                                entry.path().string() + ": " + result.error);
+                }
         }
 
         // Store restricted tool confirmations supplied by the user
@@ -243,6 +263,23 @@ LlmRequest Agent::prepare_llm_request(ExecutionContext &context) {
 
     if (!instructions.empty())
         request.instructions.push_back(instructions);
+
+    if (!skills.empty()) {
+        std::string skill_instructions = 
+            "You have access to the following skills.\n"
+            "When a skill is relevant to the task, read its SKILL.md "
+            "using the bash tool before proceeding.\n"
+            "Skills are stored inside the sandbox at /tmp/skills/.\n\n"
+            "Available skills:\n";
+
+        for (const auto &skill : skills) {
+            skill_instructions += "- " + skill.name + ": " + skill.description + "\n";
+            skill_instructions += " Instructions: /tmp/skills/" + 
+                                  skill.path.filename().string() +
+                                  "/SKILL.md\n";
+        }
+        request.instructions.push_back(skill_instructions);
+    }
 
     request.tools = tools;
 

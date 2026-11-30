@@ -20,6 +20,8 @@
 
 #include "context_optimizer.hpp"
 
+#include "skill_loader.hpp"
+
 #include <curl/curl.h>
 #include <iostream>
 
@@ -28,6 +30,14 @@ const std::string embed_model = "nomic-embed-text";
 
 int main(void) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
+
+    auto skills = discover_skills("skills");
+
+    for (const auto &skill : skills) {
+        std::cout << "Name: " << skill.name << '\n';
+        std::cout << "Description: " << skill.description << '\n';
+        std::cout << "Path: " << skill.path << '\n';
+    }
 
     LlmClient client(model);
     ListFilesTool ls;
@@ -67,12 +77,13 @@ int main(void) {
                 {search_compressor_callback},
                 {memory_callback, optimizer_callback},
                 {memory_extraction_callback},
-                "bubblewrap"
+                "bubblewrap",
+                std::filesystem::path("skills")
             );
     AgentResult result = agent.run(
-            "Upload src/agent/agent.cpp into the sandbox. "
-            "Read its contents, then reproduce the complete contents "
-            "as a Python string and print it."
+    "I need to merge multiple PDF files into one document. "
+    "Use your pdf-merge skill. Read its SKILL.md and explain "
+    "the steps and Python code required."
             );
 
     if (result.output.has_value()) {

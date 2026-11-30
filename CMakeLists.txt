@@ -47,6 +47,8 @@ add_executable(smith
     src/code_execution/execute_python_tool.cpp
     src/code_execution/bash_tool.cpp
     src/code_execution/upload_file_tool.cpp
+
+    src/skills/skill_loader.cpp
 )
 
 
@@ -63,6 +65,7 @@ target_include_directories(smith PRIVATE
     src/memory
     src/planning
     src/code_execution
+    src/skills
 )
 
 target_link_libraries(smith PRIVATE CURL::libcurl nlohmann_json::nlohmann_json)

@@ -3,6 +3,8 @@
 #include "types.hpp"
 #include "llm_client.hpp"
 #include "in_memory_session_manager.hpp"
+#include "skill_info.hpp"
+
 #include <string>
 #include <optional>
 #include <vector>
@@ -10,6 +12,7 @@
 #include <memory>
 #include <variant>
 #include <functional>
+#include <filesystem>
 
 using AgentOutput = std::variant<std::string, Json>;
 
@@ -49,6 +52,7 @@ struct Agent {
           std::vector<BeforeLlmCallback> before_llm_callbacks = {},
           std::vector<AfterRunCallback> after_run_callbacks = {},
           std::optional<std::string> code_execution = std::nullopt,
+          std::optional<std::filesystem::path> skills_path = std::nullopt,
           BaseSessionManager *session_manager = nullptr
    );
 
@@ -73,7 +77,9 @@ private:
     std::vector<AfterToolCallback> after_tool_callbacks;
     std::vector<BeforeLlmCallback> before_llm_callbacks;
     std::vector<AfterRunCallback> after_run_callbacks;
+    std::vector<SkillInfo> skills;
     std::optional<std::string> code_execution;
+    std::optional<std::filesystem::path> skills_path;
 
     void setup_tools();
     void step(ExecutionContext &context);
