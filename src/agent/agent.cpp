@@ -39,6 +39,8 @@ Agent::Agent(
         setup_tools(); 
     }
 
+const std::string & Agent::get_name() const { return name; }
+
 void Agent::setup_tools() {
     if (output_type.has_value()) {
         output_tool = std::make_unique<FinalAnswerTool>(*output_type);
@@ -83,6 +85,24 @@ AgentResult Agent::run(
         local_context.session_manager = session_manager;
         context = &local_context;
     }
+
+
+    // ExecutionContext local_context;
+    //
+    // if (context == nullptr) {
+    //     // Loads session from provided id or else creates a new one
+    //     if (session_id.has_value())
+    //         local_context.session = session_manager->get_or_create(session_id.value());
+    //     else 
+    //         local_context.session = std::make_shared<Session>();
+    //
+    //     local_context.session_manager = session_manager;
+    //     context = &local_context;
+    // }
+    //
+    // std::shared_ptr<Session> session;
+    // if (!session) 
+    //     throw std::runtime_error("ExecutionContext has no session");
 
     // Cleanup function for the sandbox 
     auto cleanup_sandbox = [&]() {

@@ -18,6 +18,9 @@ add_executable(smith
     src/llm/ollama.cpp
 
     src/agent/agent.cpp
+    src/agent/sequential_workflow.cpp
+    src/agent/parallel_workflow.cpp
+    src/agent/loop_workflow.cpp
     src/agent/agents.cpp
 
     src/rag/rag.cpp

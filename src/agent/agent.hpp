@@ -1,6 +1,7 @@
 #pragma once 
 
 #include "types.hpp"
+#include "agent_runner.hpp"
 #include "llm_client.hpp"
 #include "in_memory_session_manager.hpp"
 #include "skill_info.hpp"
@@ -14,16 +15,16 @@
 #include <functional>
 #include <filesystem>
 
-using AgentOutput = std::variant<std::string, Json>;
+// using AgentOutput = std::variant<std::string, Json>;
 
-enum class AgentStatus { complete, pending_confirmation, error };
+// enum class AgentStatus { complete, pending_confirmation, error };
 
-struct AgentResult {
-    std::optional<AgentOutput> output;
-    ExecutionContext context;
-    AgentStatus status = AgentStatus::complete;
-    std::vector<PendingToolCall> pending_tool_calls;
-};
+// struct AgentResult {
+//     std::optional<AgentOutput> output;
+    // ExecutionContext context;
+    // AgentStatus status = AgentStatus::complete;
+//     std::vector<PendingToolCall> pending_tool_calls;
+// };
 
 using BeforeToolCallback = std::function<std::optional<ToolResult>(
         ExecutionContext &, const ToolCall &)>;
@@ -40,7 +41,7 @@ using OptimizationFunction = std::function<void(
 
 using AfterRunCallback = std::function<void(ExecutionContext &)>;
 
-struct Agent {
+struct Agent : public AgentRunner {
     Agent(LlmClient &model, 
           std::vector<BaseTool*> tools, 
           std::string instructions = "",
@@ -60,7 +61,9 @@ struct Agent {
             const std::string &user_input, 
             const std::optional<std::string> &session_id = std::nullopt,
             ExecutionContext *context = nullptr,
-            const std::vector<ToolConfirmation> &tool_confirmations = {});
+            const std::vector<ToolConfirmation> &tool_confirmations = {}) override;
+
+    const std::string &get_name() const override;
 
 private:
     LlmClient &model;
