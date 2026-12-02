@@ -19,6 +19,9 @@ Agent::Agent(
     std::vector<AfterRunCallback> after_run_callbacks,
     std::optional<std::string> code_execution,
     std::optional<std::filesystem::path> skills_path,
+    std::vector<Agent*> sub_agents,
+    std::string description,
+    bool disallow_transfer_to_peers,
     BaseSessionManager *session_manager
     ) :
     model(model), tools(std::move(tools)), instructions(std::move(instructions)), 
@@ -30,8 +33,13 @@ Agent::Agent(
     after_run_callbacks(std::move(after_run_callbacks)),
     code_execution(std::move(code_execution)),
     skills_path(std::move(skills_path)),
+    sub_agents(std::move(sub_agents)),
+    description(std::move(description)),
+    disallow_transfer_to_peers(disallow_transfer_to_peers),
     default_session_manager(session_manager ? nullptr : std::make_unique<InMemorySessionManager>()),
     session_manager(session_manager ? session_manager : default_session_manager.get()) { 
+
+        validate_and_set_sub_agents();
 
         if (this->skills_path.has_value())
             skills = discover_skills(*this->skills_path);
@@ -40,6 +48,45 @@ Agent::Agent(
     }
 
 const std::string & Agent::get_name() const { return name; }
+
+void Agent::validate_and_set_sub_agents() {
+    std::unordered_map<std::string, Agent*> seen_names;
+
+    for (auto *sub : sub_agents) {
+        if (sub == nullptr)
+            throw std::invalid_argument("Null sub-agent pointer");
+
+        if (seen_names.contains(sub->get_name()))
+            throw std::invalid_argument("Duplicate sub-agent name: " + sub->get_name());
+
+        seen_names.emplace(sub->get_name(), sub);
+
+        if (sub->parent != nullptr)
+            throw std::invalid_argument("Agent " + sub->get_name() + "'already has a parent");
+
+        sub->parent = this;
+    }
+}
+
+std::vector<Agent*> Agent::get_transfer_targets() const {
+    std::vector<Agent*> targets;
+
+    // Child agents 
+    for (Agent *sub : sub_agents) 
+        targets.push_back(sub);
+
+    // Parent agent 
+    if (parent != nullptr) {
+        targets.push_back(parent);
+
+        //sibling agents, unless per transfers are diabled
+        if (!disallow_transfer_to_peers) 
+            for (Agent *sibling : parent->sub_agents)
+                if (sibling != this)
+                    targets.push_back(sibling);
+    }
+    return targets;
+}
 
 void Agent::setup_tools() {
     if (output_type.has_value()) {

@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <utility>
+#include <iostream>
 
 LoopWorkflow::LoopWorkflow(
         std::vector<AgentRunner*> agents,
@@ -18,10 +19,13 @@ LoopWorkflow::LoopWorkflow(
         throw std::invalid_argument("LoopWorkflow requires at least one agent");
 
     if (this->max_iterations <= 0)
-        throw std::invalid_argument("LoopWorkflow received a null agant");
+        throw std::invalid_argument("LoopWorkflow requires max_iterations greater than zero");
 
-
+    for (AgentRunner *agent : this->agents) {
+        if (agent == nullptr)
+            throw std::invalid_argument("LoopWorkflow received a null agent");
     }
+}
 
 const std::string &LoopWorkflow::get_name() const { return name; }
 
@@ -46,20 +50,28 @@ AgentResult LoopWorkflow::run(
                 active_context->final_result.reset();
             }
 
-            result = agent->run(
-                    first_agent ? user_input : "",
-                    first_agent ? session_id : std::nullopt,
-                    active_context, 
-                    first_agent ? tool_confirmations : std::vector<ToolConfirmation> {} 
-            );
+            std::cout << "\n[LOOP] Iteration " << iteration
+                << " | Running: " << agent->get_name() << '\n';
 
-        first_agent = false;
-        current_context = result.context;
+            if (first_agent) {
+                result = agent->run(user_input, session_id, active_context, tool_confirmations);
+                first_agent = false;
+            }
+            else {
+                result = agent->run("", std::nullopt, active_context, std::vector<ToolConfirmation>{});
+            }
 
-        if (result.status != AgentStatus::complete)
-            return result;
+            std::cout << "[LOOP] " << agent->get_name()
+                << " | Output: "
+                << (result.output.has_value() ? "present" : "EMPTY")
+                << '\n';
+
+            current_context = result.context;
+
+            if (result.status != AgentStatus::complete)
+                return result;
+
         }
-    
         //Eval the result after every complete iteration 
         if (stop_condition && stop_condition(result, iteration))
             break;

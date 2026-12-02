@@ -12,6 +12,8 @@
 #include <memory>
 #include <chrono>
 
+struct BaseTool;
+
 struct ExecutionContext {
     std::string execution_id; // uuid?
     int current_step = 0;
@@ -35,4 +37,7 @@ struct ExecutionContext {
     }
 
     void increment_step() { current_step++; }
+
+    std::optional<std::string> transfer_to;
+    std::map<std::string, std::shared_ptr<BaseTool>> transfer_tools;
 };

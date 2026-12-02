@@ -15,17 +15,6 @@
 #include <functional>
 #include <filesystem>
 
-// using AgentOutput = std::variant<std::string, Json>;
-
-// enum class AgentStatus { complete, pending_confirmation, error };
-
-// struct AgentResult {
-//     std::optional<AgentOutput> output;
-    // ExecutionContext context;
-    // AgentStatus status = AgentStatus::complete;
-//     std::vector<PendingToolCall> pending_tool_calls;
-// };
-
 using BeforeToolCallback = std::function<std::optional<ToolResult>(
         ExecutionContext &, const ToolCall &)>;
 
@@ -54,6 +43,9 @@ struct Agent : public AgentRunner {
           std::vector<AfterRunCallback> after_run_callbacks = {},
           std::optional<std::string> code_execution = std::nullopt,
           std::optional<std::filesystem::path> skills_path = std::nullopt,
+          std::vector<Agent*> sub_agents = {},
+          std::string description = "",
+          bool disallow_transfer_to_peers = false,
           BaseSessionManager *session_manager = nullptr
    );
 
@@ -64,6 +56,9 @@ struct Agent : public AgentRunner {
             const std::vector<ToolConfirmation> &tool_confirmations = {}) override;
 
     const std::string &get_name() const override;
+
+    std::vector<Agent*> get_transfer_targets() const;
+    Agent *find_agent(const std::string &name);
 
 private:
     LlmClient &model;
@@ -83,6 +78,10 @@ private:
     std::vector<SkillInfo> skills;
     std::optional<std::string> code_execution;
     std::optional<std::filesystem::path> skills_path;
+    std::vector<Agent*> sub_agents;
+    std::string description;
+    Agent* parent = nullptr;
+    bool disallow_transfer_to_peers = false;
 
     void setup_tools();
     void step(ExecutionContext &context);
@@ -93,6 +92,7 @@ private:
     LlmResponse think(const LlmRequest &request);
     std::vector<ToolResult> act(ExecutionContext &context, 
                                 const std::vector<ToolCall> & tool_calls);
+    void validate_and_set_sub_agents();
     std::unique_ptr<InMemorySessionManager> default_session_manager;
     BaseSessionManager *session_manager;
 };
