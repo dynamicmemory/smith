@@ -17,4 +17,5 @@ public:
             const std::vector<ToolConfirmation> &tool_confirmations = {}) = 0;
 
     virtual const std::string &get_name() const = 0;
+    virtual const std::string &get_description() const = 0;
 };

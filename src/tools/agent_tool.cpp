@@ -28,7 +28,7 @@ AgentTool::AgentTool(Agent &agent) : BaseTool(
     agent(agent)
 {}
 
-ToolResult AgentTool::execute(ExecutionContext &context, const Json &arguments) {
+ToolResult AgentTool::execute(ExecutionContext &, const Json &arguments) {
     try { 
         const std::string request = arguments.at("request").get<std::string>();
 

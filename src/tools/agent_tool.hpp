@@ -7,7 +7,7 @@ class AgentTool : public BaseTool {
 public:
     explicit AgentTool(Agent &agent);
 
-    ToolResult execute(ExecutionContext &context, const Json &arguments) override;
+    ToolResult execute(ExecutionContext &, const Json &arguments) override;
 private:
     Agent &agent;
 };

@@ -4,6 +4,8 @@
 #include "sandbox.hpp"
 #include "optimizer_callback.hpp"
 #include "skill_loader.hpp"
+#include "transfer_to_agent_tool.hpp"
+#include "base_tool.hpp"
 
 #include <stdexcept>
 #include <utility>
@@ -47,7 +49,8 @@ Agent::Agent(
         setup_tools(); 
     }
 
-const std::string & Agent::get_name() const { return name; }
+const std::string &Agent::get_name() const { return name; }
+const std::string &Agent::get_description() const { return description; }
 
 void Agent::validate_and_set_sub_agents() {
     std::unordered_map<std::string, Agent*> seen_names;
@@ -88,6 +91,26 @@ std::vector<Agent*> Agent::get_transfer_targets() const {
     return targets;
 }
 
+Agent *Agent::find_in_subtree(const std::string &name) {
+    if (this->name == name)
+        return this;
+
+    for (Agent *sub : sub_agents)
+        if (Agent *found = sub->find_in_subtree(name))
+            return found;
+
+    return nullptr;
+}
+
+Agent *Agent::find_agent(const std::string &name) {
+    Agent *root = this;
+
+    while (root->parent != nullptr)
+        root = root->parent;
+
+    return root->find_in_subtree(name);
+}
+
 void Agent::setup_tools() {
     if (output_type.has_value()) {
         output_tool = std::make_unique<FinalAnswerTool>(*output_type);
@@ -118,38 +141,44 @@ AgentResult Agent::run(
         ExecutionContext *context,
         const std::vector<ToolConfirmation> &tool_confirmations) {
 
-    std::shared_ptr<Session> session;
+    // std::shared_ptr<Session> session;
 
     // Loads session from provided id or else creates a new one
-    if (session_id.has_value())
-        session = session_manager->get_or_create(session_id.value());
-    else 
-        session = std::make_shared<Session>();
+    // if (session_id.has_value())
+    //     session = session_manager->get_or_create(session_id.value());
+    // else 
+    //     session = std::make_shared<Session>();
 
+    // ExecutionContext local_context;
+    // if (context == nullptr) {
+        // local_context.session = session;
+        // local_context.session_manager = session_manager;
+    //     context = &local_context;
+    // }
+
+
+    std::shared_ptr<Session> session;
     ExecutionContext local_context;
+
     if (context == nullptr) {
+        if (session_id.has_value())
+            session = session_manager->get_or_create(*session_id);
+        else
+            session = std::make_shared<Session>();
+
         local_context.session = session;
         local_context.session_manager = session_manager;
         context = &local_context;
+    } else {
+        if (!context->session)
+            throw std::runtime_error("ExecutionContext has no session");
+
+        session = context->session;
     }
 
+    BaseSessionManager *active_session_manager =
+        context->session_manager ? context->session_manager : session_manager;
 
-    // ExecutionContext local_context;
-    //
-    // if (context == nullptr) {
-    //     // Loads session from provided id or else creates a new one
-    //     if (session_id.has_value())
-    //         local_context.session = session_manager->get_or_create(session_id.value());
-    //     else 
-    //         local_context.session = std::make_shared<Session>();
-    //
-    //     local_context.session_manager = session_manager;
-    //     context = &local_context;
-    // }
-    //
-    // std::shared_ptr<Session> session;
-    // if (!session) 
-    //     throw std::runtime_error("ExecutionContext has no session");
 
     // Cleanup function for the sandbox 
     auto cleanup_sandbox = [&]() {
@@ -160,6 +189,10 @@ AgentResult Agent::run(
     };
 
     try {
+        // Register this agents transfer tool in the shared context 
+        if (!get_transfer_targets().empty() && !context->transfer_tools.contains(name)) 
+            context->transfer_tools[name] = std::make_shared<TransferToAgentTool>(*this);
+
         // Init sandbox if code exeuction is enabled
         if (code_execution == "bubblewrap" && !context->code_env) {
             context->code_env = std::make_shared<Sandbox>();
@@ -202,7 +235,8 @@ AgentResult Agent::run(
             // Return instantely if tools are awaiting confirmations
             if (context->state().contains("pending_tool_calls")) {
                 auto pending_calls = context->state().at("pending_tool_calls").get<std::vector<PendingToolCall>>();
-                session_manager->save(*session);
+//                session_manager->save(*session);
+active_session_manager->save(*session);
 
                 return AgentResult{
                     std::nullopt, 
@@ -210,6 +244,24 @@ AgentResult Agent::run(
                         AgentStatus::pending_confirmation,
                         pending_calls 
                 };
+            }
+
+            // Check whether control should transfer to another agent 
+            if (context->transfer_to.has_value()) {
+                std::string target_name = *context->transfer_to;
+                context->transfer_to.reset();
+
+                Agent *next_agent = find_agent(target_name);
+
+                if (next_agent == nullptr)
+                    throw std::runtime_error("Transfer target not found: " + target_name);
+
+                AgentResult result = next_agent->run("", std::nullopt, context);
+
+//                session_manager->save(*session);
+active_session_manager->save(*session);
+                cleanup_sandbox();
+                return result;
             }
 
             // Check for final response 
@@ -222,7 +274,8 @@ AgentResult Agent::run(
                         context->final_result = std::get<std::string>(*output);
                 }
 
-                session_manager->save(*session);
+//                session_manager->save(*session);
+active_session_manager->save(*session);
 
                 // After run callback for memory extraction and saving 
                 for (auto &callback : after_run_callbacks)
@@ -234,7 +287,8 @@ AgentResult Agent::run(
             }
         }
 
-        session_manager->save(*session);
+//                session_manager->save(*session);
+active_session_manager->save(*session);
 
         cleanup_sandbox();
 
@@ -342,13 +396,19 @@ LlmRequest Agent::prepare_llm_request(ExecutionContext &context) {
         for (const auto &skill : skills) {
             skill_instructions += "- " + skill.name + ": " + skill.description + "\n";
             skill_instructions += " Instructions: /tmp/skills/" + 
-                                  skill.path.filename().string() +
-                                  "/SKILL.md\n";
+                skill.path.filename().string() +
+                "/SKILL.md\n";
         }
         request.instructions.push_back(skill_instructions);
     }
 
     request.tools = tools;
+
+    // add this agents transfer tool if Available
+    auto transfer_it = context.transfer_tools.find(name);
+    if (transfer_it != context.transfer_tools.end())
+        request.tools.push_back(transfer_it->second.get());
+
 
     for (const Event &event : context.events()) 
         for (const ContentItem &item : event.content)
@@ -460,14 +520,12 @@ std::vector<ToolResult> Agent::process_confirmations(ExecutionContext &context) 
                 break;
 
             }
-
         }
 
         tool_result.tool_call_id = call.tool_call_id;
         tool_result.name = call.name;
         results.push_back(std::move(tool_result));
     }
-
     return results;
 }
 
@@ -481,10 +539,18 @@ std::vector<ToolResult> Agent::act(ExecutionContext &context,
     std::vector<ToolResult> results;
     std::vector<PendingToolCall> pending_calls;
 
-    for (const ToolCall &call : tool_calls) {
-        auto it = tools_by_name.find(call.name);
+    // Build a lookup containing regular tools and this agents transfer tool 
+    auto available_tools = tools_by_name;
+    auto transfer_it = context.transfer_tools.find(name);
+    if (transfer_it != context.transfer_tools.end())
+        available_tools["transfer_to_agent"] = transfer_it->second.get();
 
-        if (it == tools_by_name.end()) {
+    for (const ToolCall &call : tool_calls) {
+        // auto it = tools_by_name.find(call.name);
+        auto it = available_tools.find(call.name);
+
+        // if (it == tools_by_name.end()) {
+        if (it == available_tools.end()) {
             results.push_back({
                     call.tool_call_id,
                     call.name, 
@@ -551,82 +617,82 @@ std::vector<ToolResult> Agent::act(ExecutionContext &context,
         context.state()["pending_tool_calls"] = pending_calls;
 
     return results;
-}
-
-void Agent::step(ExecutionContext &context) {
-    LlmRequest request = prepare_llm_request(context);
-    std::optional<LlmResponse> response;
-
-    // Before llm callback
-    for (auto &callback : before_llm_callbacks) {
-        response = callback(context, request);
-
-        if (response.has_value())
-            break;
     }
 
-    // If no callback intercepted the request, call the llm
-    if (!response.has_value()) {
-        // std::cout << "Instructions: " << request.instructions.size()
-        //   << " | Contents: " << request.contents.size()
-        // << " | Tools: " << request.tools.size() << '\n';
-        int estimated = estimate_tokens(request);
+    void Agent::step(ExecutionContext &context) {
+        LlmRequest request = prepare_llm_request(context);
+        std::optional<LlmResponse> response;
 
-        std::cout << "\n[LLM] Sending request..." << std::endl;
-        response = think(request);
-        std::cout << "[LLM] Response received." << std::endl;
+        // Before llm callback
+        for (auto &callback : before_llm_callbacks) {
+            response = callback(context, request);
 
-        int actual = response->usage_metadata.value("input_tokens", 0);
-        std::cout << "Estimated: " << estimated << " | Actual: " << actual << '\n';
-    }
-
-    // Store token useage for the next optimization check 
-    if (response->usage_metadata.contains("input_tokens"))
-        context.state()["input_tokens"] = response->usage_metadata.at("input_tokens");
-
-    // TODO: We need to send the error the llm? 
-    if (response->error_message.has_value())
-        throw std::runtime_error("LLM error: " + response->error_message.value());
-
-    context.add_event(make_event(context.execution_id, name, response->contents));
-
-    for (const auto &item : response->contents) {
-        std::visit([](const auto &value) {
-                using T = std::decay_t<decltype(value)>;
-
-                if constexpr (std::is_same_v<T, Message>)
-                std::cout << "[MESSAGE] " << value.content << '\n';
-                else if constexpr (std::is_same_v<T, ToolCall>)
-                std::cout << "[TOOL CALL] " << value.name
-                << " " << value.arguments.dump(2) << '\n';
-                }, item);
-    }
-
-    std::vector<ToolCall> tool_calls;
-    for (const ContentItem &item : response->contents) 
-        if (const auto *call = std::get_if<ToolCall>(&item))
-            tool_calls.push_back(*call);
-
-    if (!tool_calls.empty()) {
-        std::vector<ToolResult> results = act(context, tool_calls);
-
-        for (const auto &result : results) {
-            std::cout << "[TOOL RESULT] " << result.name << '\n';
-
-            for (const auto &content : result.content)
-                std::cout << content.dump(2) << '\n';
+            if (response.has_value())
+                break;
         }
 
-        context.add_event(
-                make_event(
-                    context.execution_id,
-                    name,
-                    std::vector<ContentItem>(
-                        results.begin(),
-                        results.end()
+        // If no callback intercepted the request, call the llm
+        if (!response.has_value()) {
+            // std::cout << "Instructions: " << request.instructions.size()
+            //   << " | Contents: " << request.contents.size()
+            // << " | Tools: " << request.tools.size() << '\n';
+            int estimated = estimate_tokens(request);
+
+            std::cout << "\n[LLM] Sending request..." << std::endl;
+            response = think(request);
+            std::cout << "[LLM] Response received." << std::endl;
+
+            int actual = response->usage_metadata.value("input_tokens", 0);
+            std::cout << "Estimated: " << estimated << " | Actual: " << actual << '\n';
+        }
+
+        // Store token useage for the next optimization check 
+        if (response->usage_metadata.contains("input_tokens"))
+            context.state()["input_tokens"] = response->usage_metadata.at("input_tokens");
+
+        // TODO: We need to send the error the llm? 
+        if (response->error_message.has_value())
+            throw std::runtime_error("LLM error: " + response->error_message.value());
+
+        context.add_event(make_event(context.execution_id, name, response->contents));
+
+        for (const auto &item : response->contents) {
+            std::visit([](const auto &value) {
+                    using T = std::decay_t<decltype(value)>;
+
+                    if constexpr (std::is_same_v<T, Message>)
+                    std::cout << "[MESSAGE] " << value.content << '\n';
+                    else if constexpr (std::is_same_v<T, ToolCall>)
+                    std::cout << "[TOOL CALL] " << value.name
+                    << " " << value.arguments.dump(2) << '\n';
+                    }, item);
+        }
+
+        std::vector<ToolCall> tool_calls;
+        for (const ContentItem &item : response->contents) 
+            if (const auto *call = std::get_if<ToolCall>(&item))
+                tool_calls.push_back(*call);
+
+        if (!tool_calls.empty()) {
+            std::vector<ToolResult> results = act(context, tool_calls);
+
+            for (const auto &result : results) {
+                std::cout << "[TOOL RESULT] " << result.name << '\n';
+
+                for (const auto &content : result.content)
+                    std::cout << content.dump(2) << '\n';
+            }
+
+            context.add_event(
+                    make_event(
+                        context.execution_id,
+                        name,
+                        std::vector<ContentItem>(
+                            results.begin(),
+                            results.end()
+                            )
                         )
-                    )
-                );
+                    );
+        }
+        context.increment_step();
     }
-    context.increment_step();
-}

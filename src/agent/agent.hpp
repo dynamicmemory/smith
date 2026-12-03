@@ -56,6 +56,7 @@ struct Agent : public AgentRunner {
             const std::vector<ToolConfirmation> &tool_confirmations = {}) override;
 
     const std::string &get_name() const override;
+    const std::string &get_description() const override;
 
     std::vector<Agent*> get_transfer_targets() const;
     Agent *find_agent(const std::string &name);
@@ -93,6 +94,7 @@ private:
     std::vector<ToolResult> act(ExecutionContext &context, 
                                 const std::vector<ToolCall> & tool_calls);
     void validate_and_set_sub_agents();
+    Agent *find_in_subtree(const std::string &name);
     std::unique_ptr<InMemorySessionManager> default_session_manager;
     BaseSessionManager *session_manager;
 };

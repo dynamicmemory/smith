@@ -30,7 +30,9 @@ add_executable(smith
     src/tools/file_system/read_file_tool.cpp
     src/tools/file_system/create_file_tool.cpp
     src/tools/file_system/delete_file_tool.cpp
+    src/tools/file_system/make_dir_tool.cpp
     src/tools/agent_tool.cpp
+    src/tools/transfer_to_agent_tool.cpp
 
     src/callbacks/approval_callback.cpp
     src/callbacks/search_compressor_callback.cpp

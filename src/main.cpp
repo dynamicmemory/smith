@@ -12,6 +12,7 @@
 #include "create_tasks_tool.hpp"
 #include "reflection_tool.hpp"
 #include "agent_tool.hpp"
+#include "make_dir_tool.hpp"
 
 #include "json_memory_store.hpp"
 #include "memory_manager.hpp"
@@ -43,6 +44,7 @@ int main() {
     ReadFileTool read_files;
     CreateFileTool create_file;
     DeleteFileTool delete_file;
+    MakeDirTool make_dir;
     WebSearchTool search;
 
     CreateTasksTool create_task;
@@ -64,61 +66,48 @@ int main() {
             return optimizer(context, request);
         };
 
-    Agent researcher(client, 
-                {&list_files, &read_files, &create_file, &search, &create_task, &reflection, &bash, &upload_file_sandbox}, 
-                "You are a research specialist"
-                " conduct research, and plan out tasks. Use your facilities when you "
-                "feel it is needed instead of your base knowledge and reasoning",
-                100,
-                "researcher",
-                std::nullopt,
-                {},
-                {search_compressor_callback},
-                {memory_callback, optimizer_callback},
-                {memory_extraction_callback},
-                "bubblewrap",
-                std::filesystem::path("skills")
-            );
+    Agent python_rewriter(
+            client,
+            {
+            &list_files,
+            &read_files,
+            &create_file,
+            &make_dir,
+            &create_task,
+            &reflection,
+            &bash
+            },
+            "You are a senior Python engineer. Your task is to analyse the existing "
+            "C++ AI agent project and recreate it in Python. Preserve its functionality "
+            "and architectural responsibilities, but use idiomatic Python. Work "
+            "incrementally, test your implementation, and report missing functionality."
+            " Create a new directory called python and build the project inside of it.",
+            100,
+            "python_rewriter",
+            std::nullopt,
+            {},
+            {},
+            {memory_callback, optimizer_callback},
+            {memory_extraction_callback},
+            "bubblewrap",
+            std::filesystem::path("skills"),
+            {},
+            "Python software engineer responsible for rebuilding the Smith project",
+            false
+        );
 
-    Agent coder(client,
-                {&list_files, &read_files, &create_file, &delete_file, &create_task, &reflection, &bash, &upload_file_sandbox}, 
-                "You are a python expert, write clean, working code, "
-                "execute code to verify your results.",
-                100,
-                "coder",
-                std::nullopt,
-                {},
-                {search_compressor_callback},
-                {memory_callback, optimizer_callback},
-                {memory_extraction_callback},
-                "bubblewrap",
-                std::filesystem::path("skills")
-            );
-
-    AgentTool research_tool(researcher);
-    AgentTool coder_tool(coder);
-
-    Agent coordinator(client, 
-                {&create_task, &reflection, &research_tool, &coder_tool}, 
-                "You are the project coordinator, you have the ability to use tools"
-                " conduct research, and plan out tasks, delegate tasks to others. "
-                "Use your facilities when you "
-                "feel it is needed instead of your base knowledge and reasoning",
-                100,
-                "coordinator",
-                std::nullopt,
-                {},
-                {search_compressor_callback},
-                {memory_callback, optimizer_callback},
-                {memory_extraction_callback},
-                "bubblewrap",
-                std::filesystem::path("skills")
-            );
-
-    AgentResult result = coordinator.run(
-            "Research the current state of humanoid robotics and use Python to "
-            "create a comparison of three leading humanoid robots"
-            );
+    AgentResult result = python_rewriter.run(
+            "Analyse the entire Smith C++ project located at ../smith.\n\n"
+            "Rebuild the project as a Python implementation in ../smith_python.\n\n"
+            "First inspect the complete project and understand its architecture. "
+            "Create an implementation plan before writing code. "
+            "Then implement the project incrementally, testing each major component.\n\n"
+            "Do not modify, delete, or overwrite anything in the original C++ project. "
+            "Do not mechanically translate C++ syntax into Python. "
+            "Preserve functionality while using idiomatic Python.\n\n"
+            "Maintain a report of implemented features, outstanding work, "
+            "and differences from the original implementation."
+        );
 
     if (result.output.has_value()) {
         if (const auto *output = std::get_if<Json>(&*result.output))
