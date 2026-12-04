@@ -93,6 +93,25 @@ for line in sys.stdin:
                 error = traceback.format_exc()
                 exit_code = 1
 
+        elif request["type"] == "download":
+            try:
+                source = Path(request["path"]).resolve()
+                workspace = Path("/tmp").resolve()
+
+                if workspace not in source.parents:
+                    raise ValueError("Download path must be inside /tmp")
+
+                if not source.is_file():
+                    raise ValueError("Source file does not exist")
+
+                content = source.read_bytes()
+
+                stdout = base64.b64encode(content).decode("ascii")
+
+            except BaseException:
+                error = traceback.format_exc()
+                exit_code = 1
+
         else:
             error = "Unknown sandbox request type"
             exit_code = 1

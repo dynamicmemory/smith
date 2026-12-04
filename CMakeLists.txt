@@ -53,6 +53,7 @@ add_executable(smith
     src/code_execution/execute_python_tool.cpp
     src/code_execution/bash_tool.cpp
     src/code_execution/upload_file_tool.cpp
+    src/code_execution/download_file_tool.cpp
 
     src/skills/skill_loader.cpp
 )

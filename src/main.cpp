@@ -7,12 +7,14 @@
 #include "read_file_tool.hpp"
 #include "create_file_tool.hpp"
 #include "delete_file_tool.hpp"
-#include "bash_tool.hpp"
-#include "upload_file_tool.hpp"
 #include "create_tasks_tool.hpp"
 #include "reflection_tool.hpp"
 #include "agent_tool.hpp"
 #include "make_dir_tool.hpp"
+
+#include "bash_tool.hpp"
+#include "upload_file_tool.hpp"
+#include "download_file_tool.hpp"
 
 #include "json_memory_store.hpp"
 #include "memory_manager.hpp"
@@ -51,6 +53,7 @@ int main() {
     ReflectionTool reflection;
     BashTool bash;
     UploadFileTool upload_file_sandbox;
+    DownloadFileTool download_file_sandbox;
 
     ContextOptimizer optimizer(client);
     JsonMemoryStore memory_store("memories.json");
@@ -66,47 +69,29 @@ int main() {
             return optimizer(context, request);
         };
 
-    Agent python_rewriter(
+    Agent python_agent(
             client,
-            {
-            &list_files,
-            &read_files,
-            &create_file,
-            &make_dir,
-            &create_task,
-            &reflection,
-            &bash
-            },
-            "You are a senior Python engineer. Your task is to analyse the existing "
-            "C++ AI agent project and recreate it in Python. Preserve its functionality "
-            "and architectural responsibilities, but use idiomatic Python. Work "
-            "incrementally, test your implementation, and report missing functionality."
-            " Create a new directory called python and build the project inside of it.",
+            {&list_files, &read_files, &create_file, &make_dir, &create_task, &reflection,
+             &bash, &upload_file_sandbox, &download_file_sandbox},
+            "You are a senior Python engineer. You write beautiful, perfect, type annontated "
+            "python. You have many skills at your disposal, use them in your pursuits",
             100,
-            "python_rewriter",
+            "python_professional",
             std::nullopt,
             {},
             {},
             {memory_callback, optimizer_callback},
             {memory_extraction_callback},
-            "bubblewrap",
+            "bubblewrap",//std::nullopt,
             std::filesystem::path("skills"),
             {},
-            "Python software engineer responsible for rebuilding the Smith project",
+            "Python software engineer",
             false
         );
 
-    AgentResult result = python_rewriter.run(
-            "Analyse the entire Smith C++ project located at ../smith.\n\n"
-            "Rebuild the project as a Python implementation in ../smith_python.\n\n"
-            "First inspect the complete project and understand its architecture. "
-            "Create an implementation plan before writing code. "
-            "Then implement the project incrementally, testing each major component.\n\n"
-            "Do not modify, delete, or overwrite anything in the original C++ project. "
-            "Do not mechanically translate C++ syntax into Python. "
-            "Preserve functionality while using idiomatic Python.\n\n"
-            "Maintain a report of implemented features, outstanding work, "
-            "and differences from the original implementation."
+    AgentResult result = python_agent.run(
+            "Build me a csv parser in python inside of your sandboxed environment "
+            "Then download the parser from the sandbox to the host machines projects directory"
         );
 
     if (result.output.has_value()) {
@@ -119,73 +104,3 @@ int main() {
     curl_global_cleanup();
     return 0;
 }
-
-// int main(void) {
-//     curl_global_init(CURL_GLOBAL_DEFAULT);
-//
-//     auto skills = discover_skills("skills");
-//
-//     for (const auto &skill : skills) {
-//         std::cout << "Name: " << skill.name << '\n';
-//         std::cout << "Description: " << skill.description << '\n';
-//         std::cout << "Path: " << skill.path << '\n';
-//     }
-//
-//     LlmClient client(model);
-//     ListFilesTool ls;
-//     ReadFileTool rd;
-//     CreateFileTool cf;
-//     DeleteFileTool df;
-//     WebSearchTool search;
-//
-//     CreateTasksTool tt;
-//     ReflectionTool rf;
-//     BashTool bt;
-//     UploadFileTool ft;
-//
-//     ContextOptimizer optimizer(client);
-//     JsonMemoryStore memory_store("memories.json");
-//     MemoryManager memory_manager(memory_store, client);
-//
-//     BeforeLlmCallback memory_callback = make_memory_injection_callback(memory_manager);
-//     AfterRunCallback memory_extraction_callback = [&memory_manager](ExecutionContext &context) {
-//         memory_manager.extract_memories(context.events());
-//     };
-//
-//     BeforeLlmCallback optimizer_callback = 
-//         [&optimizer](ExecutionContext &context, LlmRequest &request) {
-//             return optimizer(context, request);
-//         };
-//
-//     Agent agent(client, 
-//                 {&ls, &rd, &cf, &df, &search, &tt, &rf, &bt, &ft}, 
-//                 "You are a useful assistant/agent, you have the ability to use tools"
-//                 " conduct research, and plan out tasks. Use your facilities when you "
-//                 "feel it is needed instead of your base knowledge and reasoning",
-//                 100,
-//                 "agent",
-//                 std::nullopt,
-//                 {},
-//                 {search_compressor_callback},
-//                 {memory_callback, optimizer_callback},
-//                 {memory_extraction_callback},
-//                 "bubblewrap",
-//                 std::filesystem::path("skills")
-//             );
-//
-//     AgentResult result = agent.run(
-//     "I need to merge multiple PDF files into one document. "
-//     "Use your pdf-merge skill. Read its SKILL.md and explain "
-//     "the steps and Python code required."
-//             );
-//
-//     if (result.output.has_value()) {
-//         if (const auto *output = std::get_if<Json>(&*result.output))
-//             std::cout << output->dump(4) << '\n';
-//         else 
-//             std::cout << std::get<std::string>(*result.output) << '\n';
-//     }
-//
-//     curl_global_cleanup();
-//     return 0;
-// }
