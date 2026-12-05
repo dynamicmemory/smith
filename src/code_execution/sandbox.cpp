@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iterator>
 #include <cstdint>
+#include <algorithm>
 
 namespace {
 
@@ -217,6 +218,63 @@ std::string base64_encode(const std::string& input) {
 
     return output;
 }
+
+std::string base64_decoder(const std::string &input) {
+    static constexpr char table[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "abcdefghijklmnopqrstuvwxyz"
+        "0123456789+/";
+
+    if (input.size() % 4 != 0)
+        throw std::runtime_error("Invalid Base64 length");
+
+    std::string output;
+
+    for (size_t i = 0; i < input.size(); i += 4) {
+        int values[4] = {};
+
+        for (int j = 0; j < 4; ++j) {
+            char c = input[i + j];
+
+            if (c == '=') {
+                if (i + 4 != input.size() || j < 2)
+                    throw std::runtime_error("Invalid Base64 padding");
+
+                values[j] = 0;
+                continue;
+            }
+
+            const char* position = std::find(
+                    std::begin(table), std::end(table) - 1, c
+                    );
+
+            if (position == std::end(table) - 1)
+                throw std::runtime_error("Invalid Base64 character");
+
+            values[j] = static_cast<int>(position - table);
+        }
+
+        if (input[i + 2] == '=' && input[i + 3] != '=')
+            throw std::runtime_error("Invalid Base64 padding");
+
+        std::uint32_t block =
+            (values[0] << 18) |
+            (values[1] << 12) |
+            (values[2] << 6) |
+            values[3];
+
+        output.push_back(static_cast<char>((block >> 16) & 0xFF));
+
+        if (input[i + 2] != '=')
+            output.push_back(static_cast<char>((block >> 8) & 0xFF));
+
+        if (input[i + 3] != '=')
+            output.push_back(static_cast<char>(block & 0xFF));
+    }
+
+    return output;
+}
+
 }
 
 Sandbox::Sandbox() = default;
@@ -265,24 +323,24 @@ void Sandbox::start() {
         close(output_pipe[1]);
 
         execlp(
-            "bwrap",
-            "bwrap",
-            "--ro-bind", "/usr", "/usr",
-            "--ro-bind", "/bin", "/bin",
-            "--ro-bind", "/lib", "/lib",
-            "--ro-bind", "/lib64", "/lib64",
-            "--proc", "/proc",
-            "--dev", "/dev",
-            "--tmpfs", "/tmp",
-            "--unshare-all",
-            "--die-with-parent",
-            "--chdir", "/tmp",
-            "/usr/bin/python3",
-            "-u",
-            "-c",
-            python_bootstrap,
-            static_cast<char*>(nullptr)
-        );
+                "bwrap",
+                "bwrap",
+                "--ro-bind", "/usr", "/usr",
+                "--ro-bind", "/bin", "/bin",
+                "--ro-bind", "/lib", "/lib",
+                "--ro-bind", "/lib64", "/lib64",
+                "--proc", "/proc",
+                "--dev", "/dev",
+                "--tmpfs", "/tmp",
+                "--unshare-all",
+                "--die-with-parent",
+                "--chdir", "/tmp",
+                "/usr/bin/python3",
+                "-u",
+                "-c",
+                python_bootstrap,
+                static_cast<char*>(nullptr)
+              );
 
         _exit(127);
     }
@@ -328,20 +386,20 @@ SandboxResult Sandbox::send_request(const Json& request) {
 
 SandboxResult Sandbox::execute(const std::string& code) {
     return send_request({
-        {"type", "python"},
-        {"input", code}
-    });
+            {"type", "python"},
+            {"input", code}
+            });
 }
 
 SandboxResult Sandbox::run_command(const std::string& command) {
     return send_request({
-        {"type", "command"},
-        {"input", command}
-    });
+            {"type", "command"},
+            {"input", command}
+            });
 }
 
 SandboxResult Sandbox::upload_file(const std::string& local_path, 
-                                   const std::string& sandbox_path) {
+        const std::string& sandbox_path) {
 
     SandboxResult result;
 
@@ -365,16 +423,83 @@ SandboxResult Sandbox::upload_file(const std::string& local_path,
 
         std::string content{
             std::istreambuf_iterator<char>(file),
-            std::istreambuf_iterator<char>()
+                std::istreambuf_iterator<char>()
         };
 
         return send_request(Json{
-            {"type", "upload"},
-            {"path", sandbox_path},
-            {"content", base64_encode(content)}
-        });
+                {"type", "upload"},
+                {"path", sandbox_path},
+                {"content", base64_encode(content)}
+                });
     }
     catch (const std::exception& e) {
+        result.error = e.what();
+        return result;
+    }
+}
+
+SandboxResult Sandbox::download_file(const std::string &sandbox_path, 
+        const std::string &local_path) {
+    
+    SandboxResult result;
+
+    try {
+        if (sandbox_path.empty() || local_path.empty()) {
+            result.error = "Source and destination paths cannot be empty";
+            return result;
+        }
+
+        // Request the file from the sandbox.
+        result = send_request({
+            {"type", "download"},
+            {"path", sandbox_path}
+        });
+
+        if (!result.success)
+            return result;
+
+        // Decode the Base64 content returned by Python.
+        std::string content = base64_decoder(result.stdout_output);
+
+        // Create the destination directory if necessary.
+        std::filesystem::path destination(local_path);
+
+        if (!destination.parent_path().empty()) {
+            std::filesystem::create_directories(
+                destination.parent_path()
+            );
+        }
+
+        // Write the downloaded file to the host.
+        std::ofstream file(
+            destination,
+            std::ios::binary | std::ios::trunc
+        );
+
+        if (!file) {
+            result.success = false;
+            result.error = "Failed to open destination file";
+            return result;
+        }
+
+        file.write(
+            content.data(),
+            static_cast<std::streamsize>(content.size())
+        );
+
+        if (!file) {
+            result.success = false;
+            result.error = "Failed to write downloaded file";
+            return result;
+        }
+
+        result.stdout_output =
+            "Downloaded " + sandbox_path + " to " + local_path;
+
+        return result;
+    }
+    catch (const std::exception& e) {
+        result.success = false;
         result.error = e.what();
         return result;
     }

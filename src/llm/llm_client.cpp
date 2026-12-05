@@ -3,6 +3,8 @@
 #include <type_traits>
 #include <curl/curl.h>
 
+#include <iostream>
+
 LlmClient::LlmClient(std::string model) : model(std::move(model)) {}
 
 static size_t write_callback(char *data, size_t size, size_t nmemb, void *user_data) {
@@ -66,7 +68,12 @@ LlmResponse LlmClient::generate(const LlmRequest &request) {
                 "Ollama returned HTTP " + std::to_string(status_code) +
                 ": " + response_body
             );
+
+        Json response_json = Json::parse(response_body);
+        std::cout << "\n[RAW LLM RESPONSE]\n" << response_json.dump(4) << '\n';
+
         return parse_response(Json::parse(response_body));
+
     }
     catch (const std::exception &e) {
         return LlmResponse {

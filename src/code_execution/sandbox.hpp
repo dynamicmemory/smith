@@ -23,6 +23,7 @@ public:
     SandboxResult execute(const std::string &code);
     SandboxResult run_command(const std::string &command);
     SandboxResult upload_file(const std::string &local_path, const std::string &sandbox_path);
+    SandboxResult download_file(const std::string &sandbox_path, const std::string &local_path);
     void stop();
 
 private:
