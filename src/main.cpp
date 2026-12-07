@@ -73,8 +73,9 @@ int main() {
             client,
             {&list_files, &read_files, &create_file, &make_dir, &create_task, &reflection},
              // &bash, &upload_file_sandbox, &download_file_sandbox},
-            "You are a senior Python engineer. You write beautiful, perfect, type annontated "
-            "python. You have many skills at your disposal, use them in your pursuits",
+            // "You are a senior Python engineer. You write beautiful, perfect, type annontated "
+            // "python. You have many skills at your disposal, use them in your pursuits",
+            "You are a useful assistant",
             100,
             "python_professional",
             std::nullopt,
@@ -90,11 +91,11 @@ int main() {
         );
 
     AgentResult result = python_agent.run(
-            "Go through every .cpp and .hpp file in the current project directory you find yourself"
+            "Go through every code file in the current project "
             "and count all the lines of code, tell me how many there are in the project "
-            "and how many files are in the project too. DONT USE PYTHON, literally list files" 
-            "in all directories inside the project, read their content, count the lines"
-            " and the files"
+            "and how many files are in the project too. You will find every file in "
+            "the src dir, separated into their different pieces, the project is written in C++. "
+            "Used the list_files_tool and the read_files_tool to accomplish this "
         );
     // AgentResult result = python_agent.run(
     //         "Build me a csv parser in python inside of your sandboxed environment. "
