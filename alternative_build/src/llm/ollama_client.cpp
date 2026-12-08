@@ -1,10 +1,6 @@
 #include "ollama_client.hpp"
 
-OllamaClient::OllamaClient(std::string service, std::string model) : LLMClient(
-        service, model
-) {}
-
-size_t write_callback();
+OllamaClient::OllamaClient(std::string model) : LLMClient(model) {}
 
 // TODO
 LlmResponse OllamaClient::generate(std::string &temp) {

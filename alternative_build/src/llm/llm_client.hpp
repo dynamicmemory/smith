@@ -5,13 +5,7 @@
 #include <utility>
 
 struct LLMClient {
-    LLMClient(
-            std::string service, 
-            std::string model) 
-            : 
-            service(std::move(service)),
-            model(std::move(model)
-    ) {}
+    LLMClient(std::string model) : model(std::move(model)) {}
 
     ~LLMClient() = default;
 
@@ -19,13 +13,16 @@ struct LLMClient {
     virtual std::string build_request(std::string &request) = 0;
     virtual LlmResponse parse_response(std::string &response) = 0;
 
-    //TODO: Write the callback
-    size_t write_callback(std::string &response) {
-        std::string r = response;
-        return 1;
-    }
+    static size_t write_callback(char *data, size_t size, 
+                                 size_t nmemb, void *user_data) {
+
+    size_t bytes = size * nmemb;
+    auto *response = static_cast<std::string*>(user_data);
+    response->append(data, bytes);
+
+    return bytes;
+}
 
 private:
-    std::string service;
     std::string model;
 };
