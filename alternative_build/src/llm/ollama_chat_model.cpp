@@ -70,12 +70,6 @@ ChatResponse OllamaChatModel::generate(const ChatRequest &request) {
                 ": " + response_body
             );
 
-        if (DEBUG) {
-            Json response_json = Json::parse(response_body);
-            std::cout << "\n[RAW LLM RESPONSE]\n" << 
-                response_json.dump(4) << '\n';
-        }
-
         return parse_response(Json::parse(response_body));
 
     }
@@ -92,75 +86,23 @@ ChatResponse OllamaChatModel::generate(const ChatRequest &request) {
 Json OllamaChatModel::build_request(const ChatRequest &request) {
     Json body;
     
+    // Configuration settings
     body["model"] = model;
     body["stream"] = false;
-    body["think"] = false;    // Add config for this param
+    body["think"] = false;
     body["messages"] = Json::array();
 
-    for (const auto &instruction : request.instructions) 
+    // Build the different types of message, i.e toolcalls, etc into the request
+
+    // Add the conversation history to the request 
+    for (auto const &message : request.messages)
         body["messages"].push_back({
-                {"role", "system"},
-                {"content", instruction}
+                {"role", message.role},
+                {"content", message.content}
         });
 
-    for (const auto &item : request.contents) {
-        std::visit([&](const auto &content) {
-            using T = std::decay_t<decltype(content)>;
-
-            // Parse what type of content is being sent
-            if constexpr(std::is_same_v<T, Message>) {
-                body["messages"].push_back({
-                        {"role", content.role},
-                        {"content", content.content}
-                });
-            }
-            else if constexpr(std::is_same_v<T, ToolCall>) {
-                Json tool_call = {
-                   {"function", {
-                       {"name", content.name},
-                       {"arguments", content.arguments}
-                    }}
-                };
-                 
-                // If there has already been a tool call, add it to content for 
-                // the next tool call too.
-                if (!body["messages"].empty() && 
-                     body["messages"].back().value("role", "") == "assistant") {
-
-                    auto &last_message = body["messages"].back();
-
-                    if (!last_message.contains("tool_calls"))
-                        last_message["tool_calls"] = Json::array();
-
-                    last_message["tool_calls"].push_back(tool_call);
-                }
-                else {
-
-                    body["messages"].push_back({
-                        {"role", "assistant"},
-                        {"content", ""},
-                        {"tool_calls", Json::array({tool_call})}
-                    });
-                }
-            }
-            else if constexpr(std::is_same_v<T, ToolResult>) {
-                body["messages"].push_back({
-                        {"role", "tool"}, 
-                        {"tool_name", content.name},
-                        {"content", content.content.empty() ? "" : content.content.front().dump()}
-                });
-            }
-        }, item);
-    }
-    
-    if (!request.tools.empty()) {
-        body["tools"] = Json::array();
-
-        for (const auto *tool : request.tools) 
-            body["tools"].push_back(tool->tool_definition());
-    }
-    if (request.tool_choice.has_value())
-        body["tool_choice"] = *request.tool_choice;
+    if (DEBUG) 
+        std::cout << "[build_request]\n" << body.dump(4) << '\n';
 
     return body;
 }
@@ -170,26 +112,18 @@ ChatResponse OllamaChatModel::parse_response(const Json &response) {
     ChatResponse result;
     const auto &message = response.at("message");
 
+    if (DEBUG) 
+        std::cout << "[parse_response]\n" << response.dump(4) << '\n';
+
     // Parse messages from the model
     if (message.contains("content") && !message["content"].get<std::string>().empty()) 
-        result.contents.push_back(Message{
-                .role = "assistant",
-                .content = message["content"].get<std::string>()
+        result.contents.push_back(ChatMessage{
+                "assistant", 
+                message["content"].get<std::string>()
         });
 
     // Parse tool calls from the model
-    if (message.contains("tool_calls"))
-        for (const auto &tool_call : message["tool_calls"]) 
-            result.contents.push_back(ToolCall{
-                    .tool_call_id = "",
-                    .name = tool_call.at("function").at("name").get<std::string>(),
-                    .arguments = tool_call.at("function").at("arguments")
-            });
-    
-    // result.usage_metadata = {
-    //     {"input_tokens", response.value("prompt_eval_count", 0)},
-        // {"output_tokens", response.value("eval_count", 0)}
-    // };
+    // Store meta data from the response 
 
     return result;
 }

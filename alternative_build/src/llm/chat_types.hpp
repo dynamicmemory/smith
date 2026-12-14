@@ -28,6 +28,6 @@ struct ChatRequest {
  optional(str) - error
 */
 struct ChatResponse {
-    std::string contents;
+    std::vector<ChatMessage> contents;
     std::optional<std::string> error;
 };

@@ -14,11 +14,17 @@ find_package(nlohmann_json CONFIG REQUIRED)
 
 add_executable(smith
     src/main.cpp
+
+    src/llm/ollama_chat_model.cpp
+
+    src/agent/agent.cpp
 )
 
 target_include_directories(smith PRIVATE 
     src
+    src/utils
     src/llm
+    src/agent
 )
 
 # Replace this with own json parser
